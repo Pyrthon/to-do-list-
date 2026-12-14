@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#f4f6fb">
+  <meta name="description" content="Простой и удобный список задач с сохранением в браузере.">
+  <title>Мои задачи</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Мои задачи — главная">
+        <span class="brand-mark" aria-hidden="true">✓</span>
+        <span>план<span class="brand-dot">.</span></span>
+      </a>
+      <span class="topbar-note">Твой день под контролем</span>
+    </header>
+
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <p class="eyebrow">ЛИЧНЫЙ ПЛАНИРОВЩИК</p>
+        <h1 id="page-title">Мои задачи</h1>
+        <p class="intro-copy">Записывай важное и двигайся к цели по одному делу за раз.</p>
+      </div>
+      <div class="date-chip" id="today-label" aria-live="off"></div>
+    </section>
+
+    <section class="composer-card" aria-label="Добавление задачи">
+      <form id="task-form" autocomplete="off">
+        <label class="visually-hidden" for="task-input">Новая задача</label>
+        <span class="input-plus" aria-hidden="true">＋</span>
+        <input id="task-input" name="task" type="text" maxlength="160" placeholder="Что нужно сделать?" required>
+        <button class="add-button" type="submit"><span aria-hidden="true">＋</span> Добавить</button>
+      </form>
+      <p class="form-hint" id="form-hint">Нажми Enter, чтобы быстро добавить задачу</p>
+    </section>
+
+    <section class="tasks-card" aria-labelledby="tasks-heading">
+      <div class="tasks-header">
+        <div>
+          <h2 id="tasks-heading">Список дел</h2>
+          <p class="tasks-subtitle" id="task-summary" aria-live="polite">Пока задач нет</p>
+        </div>
+        <div class="progress-wrap" aria-label="Прогресс выполнения">
+          <div class="progress-label"><span>Прогресс</span><strong id="progress-value">0%</strong></div>
+          <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="filters" role="group" aria-label="Фильтр задач">
+          <button class="filter-button is-active" type="button" data-filter="all" aria-pressed="true">Все <span id="count-all">0</span></button>
+          <button class="filter-button" type="button" data-filter="active" aria-pressed="false">Активные <span id="count-active">0</span></button>
+          <button class="filter-button" type="button" data-filter="completed" aria-pressed="false">Готовые <span id="count-completed">0</span></button>
+        </div>
+        <button class="clear-button" id="clear-completed" type="button" disabled>Удалить готовые</button>
+      </div>
+
+      <ul class="task-list" id="task-list" aria-label="Задачи"></ul>
+      <div class="empty-state" id="empty-state">
+        <div class="empty-icon" aria-hidden="true">✦</div>
+        <h3 id="empty-title">Пока здесь чисто</h3>
+        <p id="empty-copy">Добавь первую задачу — и пусть день станет продуктивнее.</p>
+      </div>
+      <footer class="tasks-footer">
+        <span><span class="status-dot"></span> Изменения сохраняются автоматически</span>
+        <span id="remaining-label">0 задач осталось</span>
+      </footer>
+    </section>
+
+    <footer class="page-footer">Меньше хаоса — больше сделанного.</footer>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
