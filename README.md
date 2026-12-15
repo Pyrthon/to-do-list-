@@ -43,11 +43,16 @@ python server.py
 
 ## База данных
 
-SQLite, файл `todo.db` рядом с `server.py`. Таблицы:
+Поддерживаются два хранилища, выбор автоматический:
 
-- `users` — `id`, `username` (unique, без учёта регистра), `password_hash`, `created_at`.
+- **Postgres (Neon)** — если задана переменная окружения `DATABASE_URL`. Используется в облаке, данные сохраняются при передеплоях.
+- **SQLite** — иначе, файл `todo.db` рядом с `server.py`. Удобно для локального запуска.
+
+Таблицы:
+
+- `users` — `id`, `username` (уникальный, без учёта регистра), `password_hash`, `created_at`.
   Пароли не хранятся в открытом виде: используется PBKDF2-HMAC-SHA256 с случайной солью, 200 000 итераций. Проверка — через `secrets.compare_digest`.
-- `tasks` — `id`, `user_id` (FK → `users.id`, `ON DELETE CASCADE`), `text`, `completed`, `created_at`.
+- `tasks` — `id`, `user_id` (FK → `users.id`, `ON DELETE CASCADE`), `text`, `completed`, `created_at`, `due_date`, `due_time`.
 
 Все запросы параметризованы (нет SQL-инъекций), а задачи всегда фильтруются по `user_id` текущего пользователя — поэтому чужую задачу нельзя ни увидеть, ни удалить (сервер вернёт 404).
 
@@ -62,8 +67,8 @@ SQLite, файл `todo.db` рядом с `server.py`. Таблицы:
 | POST | `/api/logout` | — | Выход |
 | GET | `/api/me` | — | Текущий пользователь или `username: null` |
 | GET | `/api/tasks` | вход | Список задач пользователя |
-| POST | `/api/tasks` | вход | Добавить задачу `{text}` |
-| PATCH | `/api/tasks/<id>` | вход | Отметить выполненной/активной `{completed}` |
+| POST | `/api/tasks` | вход | Добавить задачу `{text, dueDate?, dueTime?}` |
+| PATCH | `/api/tasks/<id>` | вход | Отметить выполненной/активной `{completed, dueDate?, dueTime?}` |
 | DELETE | `/api/tasks/<id>` | вход | Удалить задачу |
 | DELETE | `/api/tasks` | вход | Удалить все выполненные |
 
@@ -72,9 +77,31 @@ SQLite, файл `todo.db` рядом с `server.py`. Таблицы:
 - Логин: 3–32 символа, латиница, цифры, `_`, `.`, `-`.
 - Пароль: не короче 6 символов.
 
+## Деплой на Render + база Neon (бесплатно)
+
+GitHub Pages не умеет запускать Python и базу данных, поэтому онлайн-версия с регистрацией работает на Render, а данные хранятся в облачном Postgres от Neon.
+
+### 1. База данных в Neon
+
+1. Зарегистрируйтесь на [neon.com](https://neon.com) (Free-план бесплатный навсегда, карта не нужна).
+2. Создайте проект → скопируйте **Connection string** вида
+   `postgresql://user:password@ep-xxx.aws.neon.tech/neondb?sslmode=require`.
+
+### 2. Приложение на Render
+
+1. Зарегистрируйтесь на [render.com](https://render.com) и подключите GitHub-аккаунт.
+2. **New → Blueprint** → выберите репозиторий. Render прочитает `render.yaml`, установит зависимости и запустит `gunicorn server:app`.
+3. В настройках сервиса: **Environment → Add Environment Variable** → `DATABASE_URL` = строка из Neon.
+4. После деплоя приложение доступно по адресу `https://to-do-list-xxxx.onrender.com` — это и есть рабочий сайт.
+
+> Если `DATABASE_URL` не задан, сервер использует локальный файл `todo.db`. На бесплатном Render этот файл стирается при каждом передеплое — поэтому для постоянного хранения база Neon обязательна.
+>
+> Бесплатный тариф Render «засыпает» после простоя: первый запрос после сна может занять ~50 секунд. Данные в Neon при этом сохраняются, база сама «просыпается» за доли секунды.
+
+Старый сайт на GitHub Pages после перехода на Render можно отключить: **Settings → Pages → Source: None**, чтобы не было путаницы с адресами.
 
 ## Использованные инструменты
 
-- Python 3.12, Flask 3.1
-- SQLite (встроенная библиотека `sqlite3`)
+- Python 3.12, Flask 3.1, gunicorn
+- SQLite (локально) / Postgres в Neon (в облаке)
 - Vanilla JavaScript (fetch), HTML/CSS

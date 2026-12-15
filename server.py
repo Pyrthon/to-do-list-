@@ -1,4 +1,7 @@
-"""Сервер списка задач: регистрация, вход и личные задачи в SQLite.
+"""Сервер списка задач: регистрация, вход и личные задачи.
+
+Хранилище: Postgres (Neon), если задана переменная DATABASE_URL,
+иначе локальный SQLite-файл todo.db.
 
 Запуск:  python server.py
 Открыть: http://127.0.0.1:5000
@@ -21,6 +24,16 @@ BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("TODO_DB", BASE_DIR / "todo.db"))
 SECRET_PATH = BASE_DIR / ".secret_key"
 
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+USE_POSTGRES = bool(DATABASE_URL)
+
+if USE_POSTGRES:
+    import psycopg2
+    import psycopg2.extras
+
+    if "sslmode=" not in DATABASE_URL:
+        DATABASE_URL += ("&" if "?" in DATABASE_URL else "?") + "sslmode=require"
+
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 MAX_TASK_LEN = 160
 DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
@@ -30,11 +43,39 @@ app = Flask(__name__, static_folder=None)
 
 
 # ---------------------------------------------------------------- база данных
+class Database:
+    """Небольшой слой совместимости: SQL пишется с placeholder-ами "?"."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def execute(self, sql, params=()):
+        if USE_POSTGRES:
+            sql = sql.replace("?", "%s")
+            if sql.lstrip().upper().startswith("INSERT") and "RETURNING" not in sql.upper():
+                sql += " RETURNING id"
+            cursor = self.conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        else:
+            cursor = self.conn.cursor()
+        cursor.execute(sql, params)
+        return cursor
+
+    def commit(self):
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH)
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
+        if USE_POSTGRES:
+            g.db = Database(psycopg2.connect(DATABASE_URL))
+        else:
+            conn = sqlite3.connect(DB_PATH)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            g.db = Database(conn)
     return g.db
 
 
@@ -45,28 +86,68 @@ def close_db(_exc):
         db.close()
 
 
+def new_id(cursor):
+    """Возвращает id только что добавленной записи."""
+    if USE_POSTGRES:
+        return cursor.fetchone()["id"]
+    return cursor.lastrowid
+
+
+POSTGRES_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS users (
+        id            SERIAL PRIMARY KEY,
+        username      TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        created_at    TIMESTAMP NOT NULL DEFAULT now()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower
+        ON users (lower(username));
+    CREATE TABLE IF NOT EXISTS tasks (
+        id         SERIAL PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        text       TEXT NOT NULL,
+        completed  INTEGER NOT NULL DEFAULT 0,
+        created_at BIGINT NOT NULL,
+        due_date   TEXT,
+        due_time   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, created_at DESC);
+    ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_date TEXT;
+    ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_time TEXT;
+"""
+
+SQLITE_SCHEMA = """
+    CREATE TABLE IF NOT EXISTS users (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        password_hash TEXT NOT NULL,
+        created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS tasks (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        text       TEXT NOT NULL,
+        completed  INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        due_date   TEXT,
+        due_time   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, created_at DESC);
+"""
+
+
 def init_db():
+    if USE_POSTGRES:
+        with psycopg2.connect(DATABASE_URL) as conn:
+            with conn.cursor() as cur:
+                cur.execute(POSTGRES_SCHEMA)
+            conn.commit()
+        return
+
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.executescript("""
-            CREATE TABLE IF NOT EXISTS users (
-                id            INTEGER PRIMARY KEY AUTOINCREMENT,
-                username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                password_hash TEXT NOT NULL,
-                created_at    TEXT NOT NULL DEFAULT (datetime('now'))
-            );
-            CREATE TABLE IF NOT EXISTS tasks (
-                id         INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                text       TEXT NOT NULL,
-                completed  INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL,
-                due_date   TEXT,
-                due_time   TEXT
-            );
-            CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, created_at DESC);
-        """)
+        conn.executescript(SQLITE_SCHEMA)
         # Миграция для баз, созданных до появления планирования по датам.
         columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
         if "due_date" not in columns:
@@ -173,7 +254,9 @@ def api_register():
         return jsonify(error="Пароль должен быть не короче 6 символов"), 400
 
     db = get_db()
-    exists = db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone()
+    exists = db.execute(
+        "SELECT 1 FROM users WHERE lower(username) = lower(?)", (username,)
+    ).fetchone()
     if exists:
         return jsonify(error="Этот логин уже занят"), 409
 
@@ -181,9 +264,10 @@ def api_register():
         "INSERT INTO users (username, password_hash) VALUES (?, ?)",
         (username, hash_password(password)),
     )
+    user_id = new_id(cur)
     db.commit()
     session.clear()
-    session["user_id"] = cur.lastrowid
+    session["user_id"] = user_id
     return jsonify(username=username), 201
 
 
@@ -194,7 +278,8 @@ def api_login():
     password = str(data.get("password", ""))
 
     row = get_db().execute(
-        "SELECT id, username, password_hash FROM users WHERE username = ?", (username,)
+        "SELECT id, username, password_hash FROM users WHERE lower(username) = lower(?)",
+        (username,),
     ).fetchone()
     if row is None or not check_password(password, row["password_hash"]):
         return jsonify(error="Неверный логин или пароль"), 401
@@ -251,8 +336,9 @@ def api_add_task():
         " VALUES (?, ?, 0, ?, ?, ?)",
         (current_user()["id"], text, int(time.time() * 1000), due_date, due_time),
     )
+    task_id = new_id(cur)
     db.commit()
-    row = db.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
+    row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
     return jsonify(task=task_json(row)), 201
 
 
