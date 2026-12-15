@@ -1,0 +1,274 @@
+"""Сервер списка задач: регистрация, вход и личные задачи в SQLite.
+
+Запуск:  python server.py
+Открыть: http://127.0.0.1:5000
+"""
+
+import hashlib
+import os
+import re
+import sqlite3
+import secrets
+import time
+from functools import wraps
+from pathlib import Path
+
+from flask import (Flask, g, jsonify, redirect, render_template, request,
+                   send_from_directory, session, url_for)
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = Path(os.environ.get("TODO_DB", BASE_DIR / "todo.db"))
+SECRET_PATH = BASE_DIR / ".secret_key"
+
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
+MAX_TASK_LEN = 160
+
+app = Flask(__name__, static_folder=None)
+
+
+# ---------------------------------------------------------------- база данных
+def get_db():
+    if "db" not in g:
+        g.db = sqlite3.connect(DB_PATH)
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
+    return g.db
+
+
+@app.teardown_appcontext
+def close_db(_exc):
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def init_db():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS users (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                password_hash TEXT NOT NULL,
+                created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS tasks (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                text       TEXT NOT NULL,
+                completed  INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, created_at DESC);
+        """)
+
+
+# ------------------------------------------------------------------ пароли
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 200_000)
+    return f"{salt}${digest.hex()}"
+
+
+def check_password(password, stored):
+    try:
+        salt, _digest = stored.split("$", 1)
+    except ValueError:
+        return False
+    expected = hash_password(password, salt)
+    return secrets.compare_digest(expected, stored)
+
+
+def secret_key():
+    if SECRET_PATH.exists():
+        return SECRET_PATH.read_text().strip()
+    key = secrets.token_hex(32)
+    SECRET_PATH.write_text(key)
+    return key
+
+
+app.secret_key = os.environ.get("TODO_SECRET") or secret_key()
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+
+
+# -------------------------------------------------------------------- API
+def current_user():
+    uid = session.get("user_id")
+    if uid is None:
+        return None
+    return get_db().execute("SELECT id, username FROM users WHERE id = ?", (uid,)).fetchone()
+
+
+def api_login_required(view):
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if current_user() is None:
+            return jsonify(error="Требуется вход"), 401
+        return view(*args, **kwargs)
+    return wrapper
+
+
+def task_json(row):
+    return {
+        "id": row["id"],
+        "text": row["text"],
+        "completed": bool(row["completed"]),
+        "createdAt": row["created_at"],
+    }
+
+
+@app.post("/api/register")
+def api_register():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username", "")).strip()
+    password = str(data.get("password", ""))
+
+    if not USERNAME_RE.match(username):
+        return jsonify(error="Логин: 3–32 символа, латиница, цифры, _ . -"), 400
+    if len(password) < 6:
+        return jsonify(error="Пароль должен быть не короче 6 символов"), 400
+
+    db = get_db()
+    exists = db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone()
+    if exists:
+        return jsonify(error="Этот логин уже занят"), 409
+
+    cur = db.execute(
+        "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+        (username, hash_password(password)),
+    )
+    db.commit()
+    session.clear()
+    session["user_id"] = cur.lastrowid
+    return jsonify(username=username), 201
+
+
+@app.post("/api/login")
+def api_login():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username", "")).strip()
+    password = str(data.get("password", ""))
+
+    row = get_db().execute(
+        "SELECT id, username, password_hash FROM users WHERE username = ?", (username,)
+    ).fetchone()
+    if row is None or not check_password(password, row["password_hash"]):
+        return jsonify(error="Неверный логин или пароль"), 401
+
+    session.clear()
+    session["user_id"] = row["id"]
+    return jsonify(username=row["username"])
+
+
+@app.post("/api/logout")
+def api_logout():
+    session.clear()
+    return jsonify(ok=True)
+
+
+@app.get("/api/me")
+def api_me():
+    user = current_user()
+    if user is None:
+        return jsonify(username=None), 200
+    return jsonify(username=user["username"])
+
+
+@app.get("/api/tasks")
+@api_login_required
+def api_tasks():
+    rows = get_db().execute(
+        "SELECT * FROM tasks WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+        (current_user()["id"],),
+    ).fetchall()
+    return jsonify(tasks=[task_json(r) for r in rows])
+
+
+@app.post("/api/tasks")
+@api_login_required
+def api_add_task():
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text", "")).strip()[:MAX_TASK_LEN]
+    if not text:
+        return jsonify(error="Пустая задача"), 400
+
+    db = get_db()
+    cur = db.execute(
+        "INSERT INTO tasks (user_id, text, completed, created_at) VALUES (?, ?, 0, ?)",
+        (current_user()["id"], text, int(time.time() * 1000)),
+    )
+    db.commit()
+    row = db.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return jsonify(task=task_json(row)), 201
+
+
+@app.patch("/api/tasks/<int:task_id>")
+@api_login_required
+def api_update_task(task_id):
+    data = request.get_json(silent=True) or {}
+    db = get_db()
+    uid = current_user()["id"]
+    row = db.execute("SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, uid)).fetchone()
+    if row is None:
+        return jsonify(error="Задача не найдена"), 404
+
+    completed = bool(data.get("completed", row["completed"]))
+    db.execute("UPDATE tasks SET completed = ? WHERE id = ? AND user_id = ?",
+               (int(completed), task_id, uid))
+    db.commit()
+    row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    return jsonify(task=task_json(row))
+
+
+@app.delete("/api/tasks/<int:task_id>")
+@api_login_required
+def api_delete_task(task_id):
+    db = get_db()
+    cur = db.execute("DELETE FROM tasks WHERE id = ? AND user_id = ?",
+                     (task_id, current_user()["id"]))
+    db.commit()
+    if cur.rowcount == 0:
+        return jsonify(error="Задача не найдена"), 404
+    return jsonify(ok=True)
+
+
+@app.delete("/api/tasks")
+@api_login_required
+def api_clear_completed():
+    db = get_db()
+    cur = db.execute("DELETE FROM tasks WHERE user_id = ? AND completed = 1",
+                     (current_user()["id"],))
+    db.commit()
+    return jsonify(deleted=cur.rowcount)
+
+
+# ------------------------------------------------------- страницы и статика
+@app.get("/")
+def index():
+    return send_from_directory(BASE_DIR, "index.html")
+
+
+@app.get("/login")
+def login_page():
+    if current_user() is not None:
+        return redirect(url_for("index"))
+    return render_template("login.html")
+
+
+@app.get("/<path:filename>")
+def static_files(filename):
+    allowed = {"styles.css", "app.js", "auth.js", "auth.css"}
+    if filename not in allowed:
+        return ("Not found", 404)
+    return send_from_directory(BASE_DIR, filename)
+
+
+init_db()
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    debug = os.environ.get("TODO_DEBUG", "1") == "1" and not os.environ.get("RENDER")
+    print(f"База данных: {DB_PATH}")
+    print(f"Сервер: http://127.0.0.1:{port}")
+    app.run(host="0.0.0.0", port=port, debug=debug)

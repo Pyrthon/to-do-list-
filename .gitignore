@@ -1,2 +1,6 @@
 .DS_Store
 Thumbs.db
+__pycache__/
+*.pyc
+todo.db
+.secret_key

@@ -4,19 +4,23 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#f4f6fb">
-  <meta name="description" content="Простой и удобный список задач с сохранением в браузере.">
+  <meta name="description" content="Простой и удобный список задач с сохранением на сервере.">
   <title>Мои задачи</title>
-  <link rel="stylesheet" href="styles.css">
-  <script src="app.js" defer></script>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
 </head>
 <body>
   <main class="app-shell">
     <header class="topbar">
-      <a class="brand" href="#" aria-label="Мои задачи — главная">
+      <a class="brand" href="/" aria-label="Мои задачи — главная">
         <span class="brand-mark" aria-hidden="true">✓</span>
         <span>план<span class="brand-dot">.</span></span>
       </a>
-      <span class="topbar-note">Твой день под контролем</span>
+      <div class="topbar-right">
+        <span class="topbar-note" id="topbar-note">Твой день под контролем</span>
+        <span class="user-info" id="user-info" hidden></span>
+        <button class="logout-button" id="logout-button" type="button" hidden aria-label="Выйти">Выйти</button>
+      </div>
     </header>
 
     <section class="intro" aria-labelledby="page-title">
@@ -66,7 +70,7 @@
         <p id="empty-copy">Добавь первую задачу — и пусть день станет продуктивнее.</p>
       </div>
       <footer class="tasks-footer">
-        <span><span class="status-dot"></span> Изменения сохраняются автоматически</span>
+        <span><span class="status-dot"></span> Изменения сохраняются на сервере</span>
         <span id="remaining-label">0 задач осталось</span>
       </footer>
     </section>

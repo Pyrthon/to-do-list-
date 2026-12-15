@@ -1,0 +1,59 @@
+.auth-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+  width: min(420px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 46px 0 40px;
+}
+.auth-brand { align-self: center; }
+.auth-card {
+  padding: 26px 26px 22px;
+  border: 1px solid rgba(232, 234, 243, .9);
+  border-radius: 19px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.auth-tabs { display: flex; gap: 4px; margin-bottom: 22px; padding: 4px; border-radius: 12px; background: #f4f4fa; }
+.auth-tab {
+  flex: 1;
+  padding: 9px 0;
+  border: 0;
+  border-radius: 9px;
+  color: #9296a8;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  transition: background .18s, color .18s, box-shadow .18s;
+}
+.auth-tab.is-active { color: var(--purple); background: #fff; box-shadow: 0 3px 10px rgba(43, 48, 86, .08); }
+.auth-title { margin-bottom: 6px; font: 800 22px 'Manrope', sans-serif; letter-spacing: -.7px; }
+.auth-subtitle { margin-bottom: 20px; color: var(--muted); font-size: 12px; }
+.field { display: block; margin-bottom: 14px; }
+.field > span { display: block; margin-bottom: 6px; color: #5b5f75; font-size: 11px; font-weight: 700; }
+.field input {
+  width: 100%;
+  height: 42px;
+  padding: 0 13px;
+  border: 1px solid #e3e5ef;
+  border-radius: 10px;
+  color: var(--ink);
+  background: #fbfbfe;
+  font-size: 13px;
+  transition: border-color .18s, box-shadow .18s;
+}
+.field input:focus { border-color: var(--purple); outline: 0; box-shadow: 0 0 0 3px rgba(109, 99, 232, .14); }
+.field small { display: block; margin-top: 5px; color: #a4a7b7; font-size: 10px; line-height: 1.45; }
+.auth-error {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  color: #c4434f;
+  background: #fff0f1;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.auth-error[hidden], .field[hidden] { display: none; }
+.auth-submit { width: 100%; min-height: 44px; margin-top: 4px; }
+.auth-submit:disabled { opacity: .6; cursor: default; transform: none; }
+.auth-foot { margin: 16px 0 0; color: #aeb1bf; font-size: 10px; line-height: 1.55; text-align: center; }

@@ -1,6 +1,5 @@
 'use strict';
 
-const STORAGE_KEY = 'plan-todo-tasks-v1';
 const taskForm = document.querySelector('#task-form');
 const taskInput = document.querySelector('#task-input');
 const taskList = document.querySelector('#task-list');
@@ -14,48 +13,118 @@ const remainingLabel = document.querySelector('#remaining-label');
 const clearCompletedButton = document.querySelector('#clear-completed');
 const toast = document.querySelector('#toast');
 const filterButtons = [...document.querySelectorAll('[data-filter]')];
+const userInfo = document.querySelector('#user-info');
+const logoutButton = document.querySelector('#logout-button');
 
-let tasks = loadTasks();
+let tasks = [];
 let currentFilter = 'all';
 let toastTimer;
 
-function loadTasks() {
+// ---------- состояние аутентификации ----------
+
+async function ensureLoggedIn() {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (!saved) return [];
-    const parsed = JSON.parse(saved);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((task) =>
-      task && typeof task.id === 'string' &&
-      typeof task.text === 'string' && task.text.trim() &&
-      typeof task.completed === 'boolean'
-    ).map((task) => ({
-      id: task.id,
-      text: task.text.trim().slice(0, 160),
-      completed: task.completed,
-      createdAt: Number.isFinite(task.createdAt) ? task.createdAt : Date.now(),
+    const response = await fetch('/api/me');
+    if (response.status === 401) {
+      window.location.href = '/login';
+      return false;
+    }
+    const data = await response.json();
+    if (data.username) {
+      userInfo.hidden = false;
+      userInfo.textContent = `👤 ${data.username}`;
+    }
+    return true;
+  } catch (error) {
+    console.error('Не удалось проверить вход:', error);
+    return false;
+  }
+}
+
+async function logout() {
+  try {
+    await fetch('/api/logout', { method: 'POST' });
+  } catch (error) {
+    console.error('Ошибка выхода:', error);
+  }
+  window.location.href = '/login';
+}
+
+logoutButton.addEventListener('click', logout);
+
+// ---------- загрузка задач из API ----------
+
+async function loadTasks() {
+  try {
+    const response = await fetch('/api/tasks');
+    if (response.status === 401) {
+      window.location.href = '/login';
+      return;
+    }
+    const data = await response.json();
+    tasks = (data.tasks || []).map((task) => ({
+      id: String(task.id),
+      text: task.text,
+      completed: Boolean(task.completed),
+      createdAt: task.createdAt,
     }));
   } catch (error) {
-    console.warn('Не удалось прочитать сохранённые задачи:', error);
-    return [];
+    console.error('Не удалось загрузить задачи:', error);
+    showToast('Не удалось загрузить задачи.');
+    return;
   }
+  render();
 }
 
-function saveTasks() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
-  } catch (error) {
-    console.error('Не удалось сохранить задачи:', error);
-    showToast('Не удалось сохранить изменения в браузере.');
+// ---------- API-операции над задачами ----------
+
+async function apiAddTask(text) {
+  const response = await fetch('/api/tasks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    showToast(data.error || 'Не удалось добавить задачу.');
+    return false;
   }
+  return true;
 }
 
-function createId() {
-  if (window.crypto && typeof window.crypto.randomUUID === 'function') {
-    return window.crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+async function apiToggleTask(id) {
+  const response = await fetch(`/api/tasks/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ completed: !tasks.find((t) => t.id === id)?.completed }),
+  });
+  if (!response.ok) return false;
+  await loadTasks();
+  render();
+  return true;
 }
+
+async function apiDeleteTask(id) {
+  const response = await fetch(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!response.ok) return false;
+  await loadTasks();
+  render();
+  return true;
+}
+
+async function apiClearCompleted() {
+  const response = await fetch('/api/tasks', { method: 'DELETE' });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    showToast(data.error || 'Не удалось удалить выполненные задачи.');
+    return false;
+  }
+  await loadTasks();
+  render();
+  return true;
+}
+
+// ---------- рендер и UI-логика (без изменений, кроме load) ----------
 
 function formatDate(timestamp) {
   return new Intl.DateTimeFormat('ru-RU', {
@@ -89,13 +158,13 @@ function makeTrashIcon() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.8');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', 'M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.8');
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
   svg.append(path);
   return svg;
 }
@@ -187,43 +256,60 @@ function pluralize(number, one, few, many) {
   return many;
 }
 
-function addTask(text) {
+// ---------- действия над задачами (через API) ----------
+
+async function addTask(text) {
   const cleanText = text.trim();
   if (!cleanText) return;
-  tasks.unshift({ id: createId(), text: cleanText, completed: false, createdAt: Date.now() });
-  saveTasks();
-  currentFilter = 'all';
-  render();
-  showToast('Задача добавлена');
+  const added = await apiAddTask(cleanText);
+  if (added) {
+    await loadTasks();
+    render();
+    showToast('Задача добавлена');
+    taskInput.value = '';
+    taskInput.focus();
+  }
 }
 
-function toggleTask(id) {
-  tasks = tasks.map((task) => task.id === id ? { ...task, completed: !task.completed } : task);
-  saveTasks();
+async function toggleTask(id) {
+  const task = tasks.find((t) => t.id === id);
+  if (!task) return;
+  const nextCompleted = !task.completed;
+  const response = await fetch(`/api/tasks/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ completed: nextCompleted }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    showToast(data.error || 'Не удалось обновить задачу.');
+    return;
+  }
+  await loadTasks();
   render();
 }
 
-function deleteTask(id) {
-  tasks = tasks.filter((task) => task.id !== id);
-  saveTasks();
-  render();
-  showToast('Задача удалена');
+async function deleteTask(id) {
+  const task = tasks.find((t) => t.id === id);
+  if (!task) return;
+  const ok = await apiDeleteTask(id);
+  if (ok) {
+    showToast('Задача удалена');
+  }
 }
 
-function clearCompleted() {
+async function clearCompleted() {
   const completedCount = tasks.filter((task) => task.completed).length;
   if (!completedCount) return;
-  tasks = tasks.filter((task) => !task.completed);
-  saveTasks();
-  render();
-  showToast(`Удалено выполненных задач: ${completedCount}`);
+  const ok = await apiClearCompleted();
+  if (ok) {
+    showToast(`Удалено выполненных задач: ${completedCount}`);
+  }
 }
 
 taskForm.addEventListener('submit', (event) => {
   event.preventDefault();
   addTask(taskInput.value);
-  taskInput.value = '';
-  taskInput.focus();
 });
 
 filterButtons.forEach((button) => {
@@ -239,4 +325,8 @@ document.querySelector('#today-label').textContent = new Intl.DateTimeFormat('ru
   weekday: 'long', day: 'numeric', month: 'long',
 }).format(new Date());
 
-render();
+(async function init() {
+  const loggedIn = await ensureLoggedIn();
+  if (!loggedIn) return;
+  await loadTasks();
+})();
