@@ -258,7 +258,8 @@ def login_page():
 
 @app.get("/<path:filename>")
 def static_files(filename):
-    allowed = {"styles.css", "app.js", "auth.js", "auth.css"}
+    allowed = {"styles.css", "app.js", "auth.js", "auth.css",
+               "favicon.svg", "favicon.ico", "apple-touch-icon.png"}
     if filename not in allowed:
         return ("Not found", 404)
     return send_from_directory(BASE_DIR, filename)
