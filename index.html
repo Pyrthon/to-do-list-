@@ -37,18 +37,56 @@
 
     <section class="composer-card" aria-label="Добавление задачи">
       <form id="task-form" autocomplete="off">
-        <label class="visually-hidden" for="task-input">Новая задача</label>
-        <span class="input-plus" aria-hidden="true">＋</span>
-        <input id="task-input" name="task" type="text" maxlength="160" placeholder="Что нужно сделать?" required>
-        <button class="add-button" type="submit"><span aria-hidden="true">＋</span> Добавить</button>
+        <div class="composer-main">
+          <label class="visually-hidden" for="task-input">Новая задача</label>
+          <span class="input-plus" aria-hidden="true">＋</span>
+          <input id="task-input" name="task" type="text" maxlength="160" placeholder="Что нужно сделать?" required>
+          <button class="add-button" type="submit"><span aria-hidden="true">＋</span> Добавить</button>
+        </div>
+        <div class="composer-schedule">
+          <label class="schedule-field" for="task-date">
+            <span>Дата</span>
+            <input id="task-date" name="dueDate" type="date">
+          </label>
+          <label class="schedule-field" for="task-time">
+            <span>Время</span>
+            <input id="task-time" name="dueTime" type="time">
+          </label>
+          <div class="quick-dates" role="group" aria-label="Быстрый выбор даты">
+            <button class="chip-button" id="quick-today" type="button">Сегодня</button>
+            <button class="chip-button" id="quick-tomorrow" type="button">Завтра</button>
+            <button class="chip-button" id="clear-schedule" type="button">Без даты</button>
+          </div>
+        </div>
       </form>
-      <p class="form-hint" id="form-hint">Нажми Enter, чтобы быстро добавить задачу</p>
+      <p class="form-hint" id="form-hint">Укажи дату и время или оставь пустыми — задача попадёт в общий список</p>
+    </section>
+
+    <section class="calendar-card" aria-label="Календарь задач">
+      <div class="calendar-head">
+        <div>
+          <h2 id="calendar-title">Календарь</h2>
+          <p class="calendar-subtitle" id="calendar-summary"></p>
+        </div>
+        <div class="calendar-nav">
+          <button class="calendar-nav-button" id="calendar-prev" type="button" aria-label="Предыдущий месяц">‹</button>
+          <button class="calendar-today-button" id="calendar-today" type="button">Сегодня</button>
+          <button class="calendar-nav-button" id="calendar-next" type="button" aria-label="Следующий месяц">›</button>
+        </div>
+      </div>
+      <div class="calendar-weekdays" aria-hidden="true">
+        <span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span>
+      </div>
+      <div class="calendar-grid" id="calendar-grid"></div>
     </section>
 
     <section class="tasks-card" aria-labelledby="tasks-heading">
       <div class="tasks-header">
         <div>
-          <h2 id="tasks-heading">Список дел</h2>
+          <div class="tasks-title-row">
+            <h2 id="tasks-heading">Список дел</h2>
+            <button class="date-filter-chip" id="clear-date-filter" type="button" hidden>Все дни ×</button>
+          </div>
           <p class="tasks-subtitle" id="task-summary" aria-live="polite">Пока задач нет</p>
         </div>
         <div class="progress-wrap" aria-label="Прогресс выполнения">

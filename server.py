@@ -4,6 +4,7 @@
 Открыть: http://127.0.0.1:5000
 """
 
+import datetime
 import hashlib
 import os
 import re
@@ -22,6 +23,8 @@ SECRET_PATH = BASE_DIR / ".secret_key"
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 MAX_TASK_LEN = 160
+DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 app = Flask(__name__, static_folder=None)
 
@@ -58,10 +61,18 @@ def init_db():
                 user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 text       TEXT NOT NULL,
                 completed  INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                due_date   TEXT,
+                due_time   TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_tasks_user ON tasks(user_id, created_at DESC);
         """)
+        # Миграция для баз, созданных до появления планирования по датам.
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+        if "due_date" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN due_date TEXT")
+        if "due_time" not in columns:
+            conn.execute("ALTER TABLE tasks ADD COLUMN due_time TEXT")
 
 
 # ------------------------------------------------------------------ пароли
@@ -115,7 +126,39 @@ def task_json(row):
         "text": row["text"],
         "completed": bool(row["completed"]),
         "createdAt": row["created_at"],
+        "dueDate": row["due_date"],
+        "dueTime": row["due_time"],
     }
+
+
+def parse_due_date(value):
+    """Возвращает (ok, 'YYYY-MM-DD' или None)."""
+    if value is None:
+        return True, None
+    text = str(value).strip()
+    if not text:
+        return True, None
+    match = DATE_RE.match(text)
+    if not match:
+        return False, None
+    year, month, day = (int(part) for part in match.groups())
+    try:
+        datetime.date(year, month, day)
+    except ValueError:
+        return False, None
+    return True, text
+
+
+def parse_due_time(value):
+    """Возвращает (ok, 'HH:MM' или None)."""
+    if value is None:
+        return True, None
+    text = str(value).strip()
+    if not text:
+        return True, None
+    if not TIME_RE.match(text):
+        return False, None
+    return True, text
 
 
 @app.post("/api/register")
@@ -193,10 +236,20 @@ def api_add_task():
     if not text:
         return jsonify(error="Пустая задача"), 400
 
+    ok_date, due_date = parse_due_date(data.get("dueDate"))
+    if not ok_date:
+        return jsonify(error="Неверный формат даты"), 400
+    ok_time, due_time = parse_due_time(data.get("dueTime"))
+    if not ok_time:
+        return jsonify(error="Неверный формат времени"), 400
+    if due_date is None:
+        due_time = None
+
     db = get_db()
     cur = db.execute(
-        "INSERT INTO tasks (user_id, text, completed, created_at) VALUES (?, ?, 0, ?)",
-        (current_user()["id"], text, int(time.time() * 1000)),
+        "INSERT INTO tasks (user_id, text, completed, created_at, due_date, due_time)"
+        " VALUES (?, ?, 0, ?, ?, ?)",
+        (current_user()["id"], text, int(time.time() * 1000), due_date, due_time),
     )
     db.commit()
     row = db.execute("SELECT * FROM tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -214,8 +267,28 @@ def api_update_task(task_id):
         return jsonify(error="Задача не найдена"), 404
 
     completed = bool(data.get("completed", row["completed"]))
-    db.execute("UPDATE tasks SET completed = ? WHERE id = ? AND user_id = ?",
-               (int(completed), task_id, uid))
+
+    if "dueDate" in data:
+        ok_date, due_date = parse_due_date(data.get("dueDate"))
+        if not ok_date:
+            return jsonify(error="Неверный формат даты"), 400
+    else:
+        due_date = row["due_date"]
+
+    if "dueTime" in data:
+        ok_time, due_time = parse_due_time(data.get("dueTime"))
+        if not ok_time:
+            return jsonify(error="Неверный формат времени"), 400
+    else:
+        due_time = row["due_time"]
+
+    if due_date is None:
+        due_time = None
+
+    db.execute(
+        "UPDATE tasks SET completed = ?, due_date = ?, due_time = ? WHERE id = ? AND user_id = ?",
+        (int(completed), due_date, due_time, task_id, uid),
+    )
     db.commit()
     row = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
     return jsonify(task=task_json(row))
